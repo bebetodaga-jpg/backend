@@ -1,0 +1,302 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ===== MÓDULO DE INVENTARIO =====
+
+// ===== MÓDULO DE AUTENTICACIÓN Y RBAC =====
+
+enum Role {
+  ADMIN
+  VENDEDOR
+}
+
+model Usuario {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String
+  nombre    String
+  celular   String?  // Número con código de país: +51999999999
+  rol       Role     @default(VENDEDOR)
+  activo    Boolean  @default(true)
+  // Preferencias de notificaciones SMS
+  smsStockBajo      Boolean @default(false)
+  smsVentasGrandes  Boolean @default(false)
+  smsTardanzas      Boolean @default(false)
+  smsAusencias      Boolean @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  facturas  Factura[] @relation("VendedorFactura")
+
+  @@index([email])
+  @@index([rol])
+}
+
+// ===== MÓDULO DE INVENTARIO =====
+
+model Categoria {
+  id          Int        @id @default(autoincrement())
+  nombre      String     @unique
+  descripcion String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  productos   Producto[]
+}
+
+model Proveedor {
+  id        Int        @id @default(autoincrement())
+  nombre    String
+  telefono  String?
+  email     String?
+  direccion String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  productos Producto[]
+}
+
+model Producto {
+  id            Int       @id @default(autoincrement())
+  codigo        String    @unique
+  nombre        String
+  descripcion   String?
+  precioCompra  Float
+  precioVenta   Float
+  stockActual   Int       @default(0)
+  stockMinimo   Int       @default(5)
+  unidadMedida  String    @default("unidad")
+  categoriaId   Int?
+  proveedorId   Int?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  categoria     Categoria?  @relation(fields: [categoriaId], references: [id])
+  proveedor     Proveedor?  @relation(fields: [proveedorId], references: [id])
+  movimientos   MovimientoInventario[]
+  detallesFactura DetalleFactura[]
+  detallesDevoluciones DetalleDevolucion[]
+
+  @@index([categoriaId])
+  @@index([proveedorId])
+  @@index([nombre])
+  @@index([stockActual])
+}
+
+model MovimientoInventario {
+  id          Int      @id @default(autoincrement())
+  productoId  Int
+  tipo        String   // "entrada" | "salida"
+  cantidad    Int
+  motivo      String?
+  createdAt   DateTime @default(now())
+  
+  producto    Producto @relation(fields: [productoId], references: [id])
+
+  @@index([productoId])
+  @@index([tipo])
+  @@index([createdAt])
+}
+
+// ===== MÓDULO DE FACTURACIÓN =====
+
+model Cliente {
+  id        Int       @id @default(autoincrement())
+  nombre    String
+  documento String?   @unique
+  telefono  String?
+  email     String?
+  direccion String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  facturas  Factura[]
+}
+
+model Factura {
+  id            Int       @id @default(autoincrement())
+  numeroFactura String    @unique
+  clienteId     Int?
+  vendedorId    Int?
+  fechaEmision  DateTime  @default(now())
+  subtotal      Float
+  descuento     Float     @default(0)
+  impuestos     Float     @default(0)
+  total         Float
+  metodoPago    String    @default("efectivo")
+  estado        String    @default("pagada") // pendiente, pagada, anulada
+  
+  // Campos SUNAT/NUBEFACT
+  tipoComprobante   String?   // "factura", "boleta", "nota_credito"
+  serieSunat        String?   // F001, B001, etc.
+  correlativoSunat  Int?      // Número correlativo SUNAT
+  estadoSunat       String?   // "pendiente", "aceptada", "rechazada", "no_enviada"
+  codigoHash        String?   // Hash del comprobante SUNAT
+  enlacePdf         String?   // URL del PDF en NUBEFACT
+  enlaceXml         String?   // URL del XML
+  enlaceCdr         String?   // URL del CDR
+  sunatDescription  String?   // Descripción de respuesta SUNAT
+  enviadoSunat      Boolean   @default(false)
+  fechaEnvioSunat   DateTime?
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  cliente       Cliente?  @relation(fields: [clienteId], references: [id])
+  vendedor      Usuario?  @relation("VendedorFactura", fields: [vendedorId], references: [id])
+  detalles      DetalleFactura[]
+  devoluciones  Devolucion[]
+
+  @@index([vendedorId])
+  @@index([tipoComprobante])
+  @@index([estadoSunat])
+  @@index([serieSunat, correlativoSunat])
+}
+
+model DetalleFactura {
+  id            Int      @id @default(autoincrement())
+  facturaId     Int
+  productoId    Int
+  cantidad      Int
+  precioUnitario Float
+  descuento     Float    @default(0)
+  subtotal      Float
+  
+  factura       Factura  @relation(fields: [facturaId], references: [id])
+  producto      Producto @relation(fields: [productoId], references: [id])
+}
+
+// ===== MÓDULO DE DEVOLUCIONES =====
+
+model Devolucion {
+  id              Int       @id @default(autoincrement())
+  numeroDevolucion String   @unique
+  facturaId       Int
+  motivo          String?
+  montoDevuelto   Float
+  estado          String    @default("pendiente") // pendiente, aprobada, rechazada
+  fechaDevolucion DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  factura         Factura   @relation(fields: [facturaId], references: [id])
+  detalles        DetalleDevolucion[]
+
+  @@index([facturaId])
+  @@index([estado])
+  @@index([fechaDevolucion])
+}
+
+model DetalleDevolucion {
+  id              Int       @id @default(autoincrement())
+  devolucionId    Int
+  productoId      Int
+  cantidad        Int
+  precioUnitario  Float
+  subtotal        Float
+  
+  devolucion      Devolucion @relation(fields: [devolucionId], references: [id])
+  producto        Producto   @relation(fields: [productoId], references: [id])
+}
+
+// ===== MÓDULO DE CONTROL DE PERSONAL =====
+
+model Empleado {
+  id              Int       @id @default(autoincrement())
+  codigo          String    @unique
+  nombre          String
+  apellido        String
+  dni             String    @unique
+  cargo           String
+  horaEntrada     String    // Formato: "08:00"
+  horaSalida      String    // Formato: "18:00"
+  activo          Boolean   @default(true)
+  fotoUrl         String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  datosFaciales   DatosFaciales?
+  asistencias     RegistroAsistencia[]
+
+  @@index([dni])
+  @@index([activo])
+  @@index([codigo])
+}
+
+model DatosFaciales {
+  id              Int       @id @default(autoincrement())
+  empleadoId      Int       @unique
+  descriptor      String    // JSON con vector de 128 dimensiones
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  empleado        Empleado  @relation(fields: [empleadoId], references: [id], onDelete: Cascade)
+}
+
+model RegistroAsistencia {
+  id              Int       @id @default(autoincrement())
+  empleadoId      Int
+  tipo            String    // "entrada" | "salida"
+  horaRegistro    DateTime  @default(now())
+  metodo          String    @default("facial") // "facial" | "manual"
+  confianza       Float?    // Porcentaje de coincidencia facial (0-1)
+  fotoCaptura     String?   // Ruta de la foto capturada
+  observacion     String?
+  tardanza        Boolean   @default(false)
+  
+  empleado        Empleado  @relation(fields: [empleadoId], references: [id], onDelete: Cascade)
+
+  @@index([empleadoId])
+  @@index([tipo])
+  @@index([horaRegistro])
+  @@index([empleadoId, horaRegistro])
+}
+
+// ===== MÓDULO DE NOTIFICACIONES SMS =====
+
+model NotificacionSMS {
+  id          Int      @id @default(autoincrement())
+  tipo        String   // "stock_bajo" | "venta_grande" | "tardanza" | "ausencia"
+  destinatario String  // Número de teléfono
+  mensaje     String
+  estado      String   @default("pendiente") // "pendiente" | "enviado" | "error"
+  twilioSid   String?  // ID de mensaje de Twilio
+  error       String?
+  createdAt   DateTime @default(now())
+
+  @@index([tipo])
+  @@index([estado])
+  @@index([createdAt])
+}
+
+model ConfiguracionSMS {
+  id                    Int     @id @default(autoincrement())
+  stockMinimoAlerta     Int     @default(5)      // Alertar cuando stock <= este valor
+  ventaMinimaAlerta     Float   @default(500)    // Alertar ventas >= este monto
+  horaInicioEnvio       String  @default("08:00") // No enviar SMS antes de esta hora
+  horaFinEnvio          String  @default("20:00") // No enviar SMS después de esta hora
+  twilioAccountSid      String?
+  twilioAuthToken       String?
+  twilioPhoneNumber     String? // Número de Twilio para enviar
+  activo                Boolean @default(false)
+}
+
+// ===== CONFIGURACIÓN DE CÁMARA IP =====
+
+model ConfiguracionCamara {
+  id              Int     @id @default(autoincrement())
+  nombre          String  @default("Cámara Principal")
+  tipo            String  @default("ezviz") // "ezviz" | "hikvision" | "dahua" | "generic"
+  ip              String?
+  puerto          Int     @default(554)
+  usuario         String?
+  password        String?
+  rtspPath        String  @default("/h264_stream") // Path del stream RTSP
+  activo          Boolean @default(false)
+  usarParaAsistencia Boolean @default(true)
+}
