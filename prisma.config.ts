@@ -11,6 +11,7 @@ export default defineConfig({
   },
   engine: "classic",
   datasource: {
-    url: env("DATABASE_URL"),
+    // Las migraciones usan la conexión directa (DIRECT_URL); en local equivale a DATABASE_URL.
+    url: env("DIRECT_URL"),
   },
 });
